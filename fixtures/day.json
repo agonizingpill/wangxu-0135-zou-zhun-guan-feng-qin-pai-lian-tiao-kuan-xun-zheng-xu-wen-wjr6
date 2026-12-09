@@ -1,0 +1,131 @@
+{
+  "catalog": {
+    "rehearsal_notices": [
+      {
+        "code": "NO-26",
+        "room": "RIVER-CHOIR",
+        "edition": 26,
+        "audience": "public",
+        "opens": 800,
+        "expires": 2200,
+        "title": "December rehearsal permissions",
+        "publisher": "音乐周统筹"
+      }
+    ],
+    "permission_leases": [
+      {
+        "code": "ACL-A",
+        "notice": "NO-26",
+        "role_floor": "viewer",
+        "begin": 900,
+        "expire": 1900,
+        "room": "RIVER-CHOIR",
+        "signed": "当班领队串章"
+      }
+    ],
+    "organ_clauses": [
+      {
+        "code": "CL-17",
+        "notice": "NO-26",
+        "anchor": "A-1",
+        "page": 3,
+        "topic": "console access rehearsal hour",
+        "text": "The south console opens for rehearsal at 14:30 after the hall keeper signs.",
+        "notice_seen": 1,
+        "witness": "原件第 3 页签阅"
+      }
+    ],
+    "questions": [
+      {
+        "code": "Q-11",
+        "room": "RIVER-CHOIR",
+        "topic": "rehearsal console",
+        "speaker": "guest",
+        "last_query": "hours",
+        "context_window": 1200,
+        "session_end": 1400
+      }
+    ],
+    "quote_cards": [
+      {
+        "code": "CARD-2",
+        "question": "Q-11",
+        "clause": "CL-17",
+        "grant": "ACL-A",
+        "known_notice": 1,
+        "known_grant": 1,
+        "known_clause": 1,
+        "known_question": 1
+      }
+    ]
+  },
+  "steps": [
+    [
+      "确认当前通知版次",
+      "notice-status",
+      "viewer",
+      {
+        "code": "NO-26",
+        "at": 1200
+      },
+      {
+        "status": "current",
+        "edition": 26
+      }
+    ],
+    [
+      "在本会话追问时段",
+      "follow-rehearsal-question",
+      "viewer",
+      {
+        "code": "Q-11",
+        "at": 1200,
+        "follow": "when"
+      },
+      {
+        "status": "cited"
+      }
+    ],
+    [
+      "检验原文引用卡",
+      "revalidate-quote-card",
+      "viewer",
+      {
+        "code": "CARD-2",
+        "at": 1200,
+        "follow": "when"
+      },
+      {
+        "status": "verified",
+        "page": 3
+      }
+    ],
+    [
+      "排练组织方收窄临时查阅权限",
+      "revise-access-lease",
+      "admin",
+      {
+        "code": "ACL-A",
+        "if_revision": 1,
+        "role_floor": "admin"
+      },
+      {
+        "revision": 2
+      }
+    ],
+    [
+      "公开引用从线上应答中失效",
+      "revalidate-quote-card",
+      "viewer",
+      {
+        "code": "CARD-2",
+        "at": 1200,
+        "follow": "when"
+      },
+      {
+        "status": "citation_expired",
+        "quote": null
+      }
+    ]
+  ]
+}
