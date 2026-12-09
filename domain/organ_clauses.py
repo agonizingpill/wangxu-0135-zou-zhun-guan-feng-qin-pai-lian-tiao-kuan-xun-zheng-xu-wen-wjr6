@@ -1,8 +1,7 @@
 """只检索仍符合授权和文档修订的分段，返回带页号的原文证据。"""
 import json
-import math
 from runtime.errors import BusinessError
-from runtime.records import active, expect, pick, read, require, rows, terms
+from runtime.records import expect, pick, read, require, rows
 
 
 FIELDS = ('notice', 'anchor', 'page', 'topic', 'text', 'notice_seen', 'witness')
@@ -118,19 +117,33 @@ def values_for_filter(column, body):
 
 def evaluate(conn, body, role):
     from domain.permission_leases import evaluate as permission
-    query = terms(read(body,'query'))
-    at = read(body,'at','int:0:2359')
-    room = read(body,'room','code')
+    from domain import retrieval
+    query_text = read(body, 'query')
+    at = read(body, 'at', 'int:0:2359')
+    room = read(body, 'room', 'code')
+    query_terms = retrieval.evidence_terms(query_text)
+    clause_rows = rows(conn, """SELECT c.* FROM organ_clauses c JOIN rehearsal_notices n ON n.code=c.notice
+        WHERE n.room=? AND c.withdrawn=0 AND n.withdrawn=0 AND n.revision=c.notice_seen""", (room,))
+    documents = retrieval.room_documents(conn, room, clause_rows)
     evidence = []
-    for clause in rows(conn,"""SELECT c.* FROM organ_clauses c JOIN rehearsal_notices n ON n.code=c.notice
-        WHERE n.room=? AND c.withdrawn=0 AND n.withdrawn=0 AND n.revision=c.notice_seen""",(room,)):
-        grant = permission(conn,{'notice':clause['notice'],'at':at},role)
-        if grant['status']!='allowed':
+    grants = {}
+    for document in documents:
+        clause = document['row']
+        notice_code = clause['notice']
+        if notice_code not in grants:
+            # Authorization is re-derived per request (current policy/clock);
+            # clauses sharing a notice in one search share the verdict.
+            grants[notice_code] = permission(conn, {'notice': notice_code, 'at': at}, role)
+        grant = grants[notice_code]
+        if grant['status'] != 'allowed':
             continue
-        score = 3*len(query & terms(clause['topic'])) + len(query & terms(clause['text']))
+        score = (3 * len(query_terms & document['topic_terms'])
+                 + len(query_terms & document['text_terms']))
         if score:
-            evidence.append({'code':clause['code'],'page':clause['page'],'anchor':clause['anchor'],'quote':clause['text'],
-                             'score':score,'clause_revision':clause['revision'],'notice_revision':grant['notice_revision'],
-                             'grant':grant['grant'],'grant_revision':grant['grant_revision']})
-    evidence.sort(key=lambda row:(-row['score'],row['page'],row['code']))
-    return {'status':'evidence' if evidence else 'no_citable_clause','evidence':evidence[:3]}
+            evidence.append({'code': clause['code'], 'page': clause['page'], 'anchor': clause['anchor'],
+                             'quote': clause['text'], 'score': score,
+                             'clause_revision': clause['revision'],
+                             'notice_revision': grant['notice_revision'],
+                             'grant': grant['grant'], 'grant_revision': grant['grant_revision']})
+    evidence.sort(key=lambda row: (-row['score'], row['page'], row['code']))
+    return {'status': 'evidence' if evidence else 'no_citable_clause', 'evidence': evidence[:3]}

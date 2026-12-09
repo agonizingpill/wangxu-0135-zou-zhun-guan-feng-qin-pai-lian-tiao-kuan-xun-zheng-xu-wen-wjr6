@@ -1,8 +1,8 @@
 """以前置授权和四个版本比较重新解释已签的引用，屏蔽旧答案原文。"""
+import hashlib
 import json
-import math
 from runtime.errors import BusinessError
-from runtime.records import active, expect, pick, read, require, rows, terms
+from runtime.records import expect, pick, read, require, rows
 
 
 FIELDS = ('question', 'clause', 'grant', 'known_notice', 'known_grant', 'known_clause', 'known_question')
@@ -118,15 +118,71 @@ def values_for_filter(column, body):
     return read(body, column, policies[column])
 
 
+def auto_card_code(question_code, clause_code):
+    """Deterministic card code for a question/clause pair.
+
+    The readable form is used when it satisfies the code contract; otherwise a
+    compact digest keeps the primary key within the column length.  The code
+    is stable across retries and polite rewordings of the same answer.
+    """
+    readable = f"CARD-{question_code}-{clause_code}"
+    if len(readable) <= 60 and all(
+        ch.isascii() and (ch.isalnum() or ch in '._-') for ch in readable
+    ) and readable[0].isalnum():
+        return readable
+    digest = hashlib.sha256(f"{question_code}\x1f{clause_code}".encode('utf-8')).hexdigest()[:20]
+    return f"CARD-AUTO-{digest}"
+
+
+def ensure_card(conn, question, answer, role):
+    """Return the card backing a cited follow-up, issuing it at most once.
+
+    A live card already signed for the same question/clause pair is reused
+    (including a card installed by the catalog).  Otherwise one deterministic
+    card is inserted with the four current revision fingerprints and an
+    immutable registration revision row.  Repeating the same ask — or adding
+    polite padding that still lands on the same clause — never mints a second
+    card.  When a withdrawal makes the follow-up cite another clause, a
+    different pair yields a different card while the original card remains for
+    revalidation.
+    """
+    best = answer['citation']
+    question_code = question['code']
+    clause_code = best['code']
+    existing = conn.execute(
+        "SELECT * FROM quote_cards WHERE question=? AND clause=? AND withdrawn=0 "
+        "ORDER BY revision DESC, code LIMIT 1",
+        (question_code, clause_code),
+    ).fetchone()
+    if existing is not None:
+        card = dict(existing)
+        return {'code': card['code'], 'page': best['page'], 'question': question_code,
+                'clause': clause_code, 'grant': card['grant'],
+                'revision': card['revision'], 'issued': False}
+    code = auto_card_code(question_code, clause_code)
+    if pick(conn, TABLE, code) is not None:
+        digest = hashlib.sha256(f'{question_code}\x1f{clause_code}'.encode('utf-8')).hexdigest()[:20]
+        code = f"CARD-AUTO-{digest}"
+    conn.execute(
+        'INSERT INTO quote_cards(code, question, clause, grant, known_notice, known_grant, '
+        'known_clause, known_question) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+        (code, question_code, clause_code, best['grant'], best['notice_revision'],
+         best['grant_revision'], best['clause_revision'], answer['question_revision']),
+    )
+    remember(conn, code, role, 'registered')
+    return {'code': code, 'page': best['page'], 'question': question_code,
+            'clause': clause_code, 'grant': best['grant'], 'revision': 1, 'issued': True}
+
+
 def evaluate(conn, body, role):
-    from domain.questions import evaluate as answer
+    from domain.questions import resolve as answer
     card = require(conn,TABLE,read(body,'code','code'))
     if card['withdrawn']:
         return {'status':'citation_expired','quote':None}
     at = read(body,'at','int:0:2359')
     response = answer(conn,{'code':card['question'],'follow':read(body,'follow'),'at':at},role)
-    active = response.get('citation') or {}
+    current = response.get('citation') or {}
     expected = (card['clause'],card['grant'],card['known_clause'],card['known_grant'],card['known_notice'],card['known_question'])
-    existing = tuple(active.get(key) for key in ('code','grant','clause_revision','grant_revision','notice_revision'))+(response.get('question_revision'),)
+    existing = tuple(current.get(key) for key in ('code','grant','clause_revision','grant_revision','notice_revision'))+(response.get('question_revision'),)
     return {'status':'verified' if expected==existing else 'citation_expired',
-            'quote':active['quote'] if expected==existing else None,'page':active['page'] if expected==existing else None}
+            'quote':current['quote'] if expected==existing else None,'page':current['page'] if expected==existing else None}
